@@ -712,3 +712,37 @@ h1, h2, h3, p { margin: 0; }
   display: grid;
   gap: 8px;
 }
+
+/* Language Switcher */
+.lang-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+
+.lang-pill {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.lang-pill.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #052e16;
+}
+
+.lang-top-row {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+}
