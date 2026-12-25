@@ -1,0 +1,10 @@
+{
+  "name": "SnayPy — Вчи Python легко",
+  "short_name": "SnayPy",
+  "description": "Інтерактивний Telegram Mini App для вивчення Python з нуля",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "orientation": "portrait"
+}
