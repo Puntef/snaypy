@@ -3,6 +3,14 @@
 
   const STORAGE_KEY = "snaypy_state_v1";
   const MAX_HEARTS = 5;
+  const SUPPORTED_LANGS = ["uk", "en", "ru"];
+
+  // Реєструємо український контент із data.js
+  SNAYPY_CONTENT.uk = {
+    survey: SNAYPY_SURVEY,
+    placementQuiz: SNAYPY_PLACEMENT_QUIZ,
+    modules: SNAYPY_MODULES
+  };
 
   // Telegram WebApp SDK (працює і в Telegram, і у звичайному браузері)
   const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
@@ -12,9 +20,7 @@
       tg.expand();
       if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#0b1120");
       if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#0b1120");
-    } catch (_) {
-      // Ігноруємо обмеження старих версій клієнта
-    }
+    } catch (_) {}
   }
 
   function haptic(type) {
@@ -26,10 +32,20 @@
     } catch (_) {}
   }
 
+  function detectLang() {
+    const tgLang = tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code;
+    const raw = String(tgLang || navigator.language || "uk").toLowerCase();
+    if (raw.startsWith("en")) return "en";
+    if (raw.startsWith("ru")) return "ru";
+    if (raw.startsWith("uk")) return "uk";
+    return "uk";
+  }
+
   // Дефолтний стан
   const defaultState = () => ({
+    lang: detectLang(),
     onboarded: false,
-    levelLabel: "Новачок",
+    levelKey: "beginner", // beginner | basic | confident
     goal: "bot",
     dailyMinutes: 10,
     xp: 0,
@@ -39,7 +55,7 @@
     completedLessons: [],
     correctAnswers: 0,
     totalAnswers: 0,
-    pinHash: null, // SHA-256 hex (якщо користувач увімкнув PIN-захист)
+    pinHash: null,
     pinEnabled: false
   });
 
@@ -49,9 +65,18 @@
       if (!raw) return defaultState();
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return defaultState();
+      const lang = SUPPORTED_LANGS.includes(parsed.lang) ? parsed.lang : detectLang();
+      let levelKey = parsed.levelKey;
+      if (!["beginner", "basic", "confident"].includes(levelKey)) {
+        if (parsed.levelLabel === "Базовий") levelKey = "basic";
+        else if (parsed.levelLabel === "Впевнений старт") levelKey = "confident";
+        else levelKey = "beginner";
+      }
       return {
         ...defaultState(),
         ...parsed,
+        lang,
+        levelKey,
         completedLessons: Array.isArray(parsed.completedLessons) ? parsed.completedLessons : [],
         xp: Number.isFinite(parsed.xp) ? Math.max(0, parsed.xp) : 0,
         streak: Number.isFinite(parsed.streak) ? Math.max(0, parsed.streak) : 0,
@@ -64,11 +89,26 @@
 
   let state = loadState();
 
+  function t() {
+    return SNAYPY_UI[state.lang] || SNAYPY_UI.uk;
+  }
+
+  function content() {
+    return SNAYPY_CONTENT[state.lang] || SNAYPY_CONTENT.uk;
+  }
+
+  function levelLabel() {
+    const tr = t();
+    if (state.levelKey === "confident") return tr.levelConfident;
+    if (state.levelKey === "basic") return tr.levelBasic;
+    return tr.levelBeginner;
+  }
+
   function saveState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (_) {
-      showToast("Не вдалося зберегти прогрес локально");
+      showToast(t().saveError);
     }
   }
 
@@ -92,7 +132,7 @@
     if (u && typeof u.first_name === "string" && u.first_name.trim()) {
       return u.first_name.trim().slice(0, 32);
     }
-    return "Учень SnayPy";
+    return t().defaultUser;
   }
 
   // Безпечний SHA-256 для PIN-коду
@@ -102,7 +142,6 @@
       const buf = await window.crypto.subtle.digest("SHA-256", enc);
       return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
     }
-    // Фолбек якщо відкрито без HTTPS
     let h = 5381;
     const s = `snaypy:${pin}`;
     for (let i = 0; i < s.length; i++) h = ((h << 5) + h) ^ s.charCodeAt(i);
@@ -216,6 +255,52 @@
     toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2300);
   }
 
+  function applyStaticChromeLang() {
+    const tr = t();
+    document.documentElement.lang = state.lang;
+    document.title = tr.pageTitle;
+
+    const streakPill = topBar.querySelector(".pill-streak");
+    const xpPill = topBar.querySelector(".pill-xp");
+    const heartsPill = topBar.querySelector(".pill-hearts");
+    if (streakPill) streakPill.title = tr.streakTitle;
+    if (xpPill) xpPill.title = tr.xpTitle;
+    if (heartsPill) heartsPill.title = tr.heartsTitle;
+
+    const map = { learn: tr.navLearn, practice: tr.navPractice, profile: tr.navProfile };
+    bottomNav.querySelectorAll(".nav-btn").forEach(btn => {
+      const lbl = btn.querySelector(".nav-label");
+      if (lbl && map[btn.dataset.tab]) lbl.textContent = map[btn.dataset.tab];
+    });
+  }
+
+  function setLang(code, rerenderFn) {
+    if (!SUPPORTED_LANGS.includes(code) || state.lang === code) return;
+    haptic("tap");
+    state.lang = code;
+    saveState();
+    applyStaticChromeLang();
+    if (typeof rerenderFn === "function") rerenderFn();
+  }
+
+  function langSwitcher(rerenderFn) {
+    const labels = [
+      { code: "uk", label: "UA" },
+      { code: "en", label: "EN" },
+      { code: "ru", label: "RU" }
+    ];
+    return el("div", { class: "lang-pills", role: "group", "aria-label": t().langLabel },
+      labels.map(item =>
+        el("button", {
+          class: "lang-pill" + (state.lang === item.code ? " active" : ""),
+          type: "button",
+          text: item.label,
+          onClick: () => setLang(item.code, rerenderFn)
+        })
+      )
+    );
+  }
+
   function updateHeader() {
     statStreak.textContent = String(state.streak);
     statXp.textContent = String(state.xp);
@@ -226,6 +311,7 @@
   function setChromeVisible(visible) {
     topBar.classList.toggle("hidden", !visible);
     bottomNav.classList.toggle("hidden", !visible);
+    applyStaticChromeLang();
     if (visible) updateHeader();
   }
 
@@ -252,7 +338,7 @@
   const pinError = document.getElementById("pin-error");
   const pinPad = document.getElementById("pin-pad");
 
-  let pinMode = null; // "unlock" | "set" | "confirm"
+  let pinMode = null;
   let pinBuffer = "";
   let pinTempFirst = "";
   let pinCallback = null;
@@ -264,13 +350,14 @@
   }
 
   function openPinModal(mode, subtitle, onDone) {
+    const tr = t();
     pinMode = mode;
     pinBuffer = "";
     pinTempFirst = "";
     pinCallback = onDone || null;
     pinError.textContent = "";
-    pinTitle.textContent = mode === "unlock" ? "Введи PIN-код" : "Створи 4-значний PIN";
-    pinSubtitle.textContent = subtitle || "Захист твого прогресу SnayPy";
+    pinTitle.textContent = mode === "unlock" ? tr.pinEnterTitle : tr.pinCreateTitle;
+    pinSubtitle.textContent = subtitle || tr.pinDefaultSub;
     pinOverlay.querySelector('[data-action="cancel"]').style.visibility = mode === "unlock" ? "hidden" : "visible";
     updatePinDots();
     pinOverlay.classList.remove("hidden");
@@ -286,6 +373,7 @@
   pinPad.addEventListener("click", async (e) => {
     const btn = e.target.closest("button");
     if (!btn || !pinMode) return;
+    const tr = t();
     haptic("tap");
     const digit = btn.dataset.digit;
     const action = btn.dataset.action;
@@ -315,7 +403,7 @@
         if (cb) cb();
       } else {
         haptic("err");
-        pinError.textContent = "Невірний PIN-код. Спробуй ще.";
+        pinError.textContent = tr.pinWrong;
         pinBuffer = "";
         updatePinDots();
       }
@@ -323,8 +411,8 @@
       pinTempFirst = pinBuffer;
       pinBuffer = "";
       pinMode = "confirm";
-      pinTitle.textContent = "Повтори PIN-код";
-      pinSubtitle.textContent = "Щоб точно не помилитись";
+      pinTitle.textContent = tr.pinConfirmTitle;
+      pinSubtitle.textContent = tr.pinConfirmSub;
       pinError.textContent = "";
       updatePinDots();
     } else if (pinMode === "confirm") {
@@ -333,17 +421,17 @@
         state.pinEnabled = true;
         saveState();
         haptic("ok");
-        showToast("PIN-захист увімкнено 🔒");
+        showToast(tr.pinOn);
         const cb = pinCallback;
         closePinModal();
         if (cb) cb();
       } else {
         haptic("err");
-        pinError.textContent = "Коди не збігаються. Почнемо знову.";
+        pinError.textContent = tr.pinMismatch;
         pinBuffer = "";
         pinTempFirst = "";
         pinMode = "set";
-        pinTitle.textContent = "Створи 4-значний PIN";
+        pinTitle.textContent = tr.pinCreateTitle;
         updatePinDots();
       }
     }
@@ -354,27 +442,29 @@
   // =========================
   function renderWelcome() {
     setChromeVisible(false);
+    const tr = t();
     const view = el("div", { class: "stack" },
+      el("div", { class: "lang-top-row" }, langSwitcher(renderWelcome)),
       el("div", { class: "hero-wrap" },
         el("div", { class: "mascot-badge" }, mascotSvg()),
         el("h1", { class: "hero-title" }, "Snay", el("span", { class: "accent", text: "Py" })),
-        el("p", { class: "hero-sub", text: "Вчи Python по 5–10 хвилин на день прямо в Telegram. Коротка теорія, одразу практика й прокачка." })
+        el("p", { class: "hero-sub", text: tr.heroSub })
       ),
       el("div", { class: "feature-list" },
         el("div", { class: "feature-row" },
           el("div", { class: "feature-icon", text: "🧭" }),
-          el("div", {}, el("strong", { text: "Опитування на старті" }), el("div", { class: "small", text: "Підберемо рівень під твої знання" }))
+          el("div", {}, el("strong", { text: tr.featSurveyTitle }), el("div", { class: "small", text: tr.featSurveyDesc }))
         ),
         el("div", { class: "feature-row" },
           el("div", { class: "feature-icon", text: "🧩" }),
-          el("div", {}, el("strong", { text: "Практика і закріплення" }), el("div", { class: "small", text: "Збирання коду, задачі та пояснення" }))
+          el("div", {}, el("strong", { text: tr.featPracticeTitle }), el("div", { class: "small", text: tr.featPracticeDesc }))
         ),
         el("div", { class: "feature-row" },
           el("div", { class: "feature-icon", text: "🔒" }),
-          el("div", {}, el("strong", { text: "Безпечний режим" }), el("div", { class: "small", text: "Локальний PIN-захист і жодного небезпечного eval()" }))
+          el("div", {}, el("strong", { text: tr.featSafeTitle }), el("div", { class: "small", text: tr.featSafeDesc }))
         )
       ),
-      el("button", { class: "btn btn-primary", type: "button", onClick: () => startSurvey() }, "Почати знайомство →")
+      el("button", { class: "btn btn-primary", type: "button", onClick: () => startSurvey() }, tr.startIntro)
     );
     mount(view);
   }
@@ -384,16 +474,18 @@
     const answers = {};
 
     function drawStep() {
-      const q = SNAYPY_SURVEY[step];
-      const pct = Math.round(((step + 1) / (SNAYPY_SURVEY.length + 1)) * 100);
+      const tr = t();
+      const survey = content().survey;
+      const q = survey[step];
+      const pct = Math.round(((step + 1) / (survey.length + 1)) * 100);
       const wrap = el("div", { class: "stack" },
         el("div", { class: "row-between" },
           el("button", {
             class: "back-btn",
             type: "button",
             onClick: () => (step === 0 ? renderWelcome() : (step--, drawStep()))
-          }, "← Назад"),
-          el("span", { class: "small", text: `Крок ${step + 1} з ${SNAYPY_SURVEY.length}` })
+          }, tr.back),
+          el("span", { class: "small", text: tr.stepOf(step + 1, survey.length) })
         ),
         el("div", { class: "progress-track" }, el("div", { class: "progress-fill", style: `width:${pct}%` })),
         el("div", { class: "stack-sm" },
@@ -408,7 +500,7 @@
               onClick: () => {
                 haptic("tap");
                 answers[q.id] = opt.value;
-                if (step < SNAYPY_SURVEY.length - 1) {
+                if (step < survey.length - 1) {
                   step++;
                   drawStep();
                 } else {
@@ -440,11 +532,13 @@
     let selected = null;
 
     function drawQ() {
-      const q = SNAYPY_PLACEMENT_QUIZ[idx];
+      const tr = t();
+      const quiz = content().placementQuiz;
+      const q = quiz[idx];
       const wrap = el("div", { class: "stack" },
         el("div", { class: "row-between" },
-          el("span", { class: "badge badge-blue", text: "Міні-перевірка рівня" }),
-          el("span", { class: "small", text: `${idx + 1} / ${SNAYPY_PLACEMENT_QUIZ.length}` })
+          el("span", { class: "badge badge-blue", text: tr.placementBadge }),
+          el("span", { class: "small", text: `${idx + 1} / ${quiz.length}` })
         ),
         el("h2", { text: q.prompt }),
         renderCodeBox(q.code),
@@ -471,14 +565,14 @@
           onClick: () => {
             if (selected === q.answer) score++;
             selected = null;
-            if (idx < SNAYPY_PLACEMENT_QUIZ.length - 1) {
+            if (idx < quiz.length - 1) {
               idx++;
               drawQ();
             } else {
               finishOnboarding(surveyAnswers, score);
             }
           }
-        }, idx === SNAYPY_PLACEMENT_QUIZ.length - 1 ? "Отримати мій план →" : "Далі →")
+        }, idx === quiz.length - 1 ? tr.getPlan : tr.next)
       );
       mount(wrap);
     }
@@ -486,17 +580,17 @@
   }
 
   function finishOnboarding(surveyAnswers, quizScore) {
-    let level = "Новачок";
+    let levelKey = "beginner";
     let unlockFirstModule = false;
     if (surveyAnswers.experience !== "zero" && quizScore >= 2) {
-      level = "Впевнений старт";
+      levelKey = "confident";
       unlockFirstModule = true;
     } else if (surveyAnswers.experience !== "zero" && quizScore === 1) {
-      level = "Базовий";
+      levelKey = "basic";
     }
 
     state.onboarded = true;
-    state.levelLabel = level;
+    state.levelKey = levelKey;
     state.goal = surveyAnswers.goal || "bot";
     state.dailyMinutes = Number(surveyAnswers.daily) || 10;
     if (unlockFirstModule && !state.completedLessons.includes("m1_l1")) {
@@ -507,14 +601,15 @@
     saveState();
     haptic("ok");
 
+    const tr = t();
     const wrap = el("div", { class: "stack" },
       el("div", { class: "card card-accent stack", style: "text-align:center;padding:28px 18px;" },
         el("div", { style: "font-size:48px;", text: "🎉" }),
-        el("h2", { text: "План готовий!" }),
-        el("p", { class: "muted", text: `Твій стартовий рівень: ${level}` }),
+        el("h2", { text: tr.planReady }),
+        el("p", { class: "muted", text: tr.startLevel(levelLabel()) }),
         el("div", { class: "row-between", style: "justify-content:center;gap:8px;flex-wrap:wrap;" },
-          el("span", { class: "badge", text: `Ціль: ${state.dailyMinutes} хв/день` }),
-          el("span", { class: "badge badge-blue", text: unlockFirstModule ? "1-й урок зараховано ⚡" : "Старт із нуля" })
+          el("span", { class: "badge", text: tr.goalBadge(state.dailyMinutes) }),
+          el("span", { class: "badge badge-blue", text: unlockFirstModule ? tr.firstLessonCredited : tr.startFromZero })
         ),
         el("button", {
           class: "btn btn-primary",
@@ -524,7 +619,7 @@
             setActiveNav("learn");
             renderLearnTab();
           }
-        }, "Перейти до курсу →")
+        }, tr.goToCourse)
       )
     );
     mount(wrap);
@@ -535,7 +630,7 @@
   // =========================
   function getAllLessons() {
     const arr = [];
-    for (const m of SNAYPY_MODULES) {
+    for (const m of content().modules) {
       for (const l of m.lessons) arr.push({ module: m, lesson: l });
     }
     return arr;
@@ -544,6 +639,8 @@
   function renderLearnTab() {
     setChromeVisible(true);
     setActiveNav("learn");
+    const tr = t();
+    const modules = content().modules;
     const all = getAllLessons();
     const doneCount = state.completedLessons.length;
     const totalPct = Math.round((doneCount / all.length) * 100);
@@ -552,20 +649,20 @@
       el("div", { class: "card card-accent stack-sm" },
         el("div", { class: "level-banner" },
           el("div", {},
-            el("div", { class: "small", text: `Привіт, ${getUserName()}` }),
-            el("h2", { text: "Твій маршрут Python" })
+            el("div", { class: "small", text: tr.helloUser(getUserName()) }),
+            el("h2", { text: tr.yourRoute })
           ),
-          el("span", { class: "badge", text: state.levelLabel })
+          el("span", { class: "badge", text: levelLabel() })
         ),
         el("div", { class: "row-between" },
-          el("span", { class: "small", text: `Пройдено уроків: ${doneCount} з ${all.length}` }),
+          el("span", { class: "small", text: tr.lessonsDone(doneCount, all.length) }),
           el("span", { class: "small", text: `${totalPct}%` })
         ),
         el("div", { class: "progress-track" }, el("div", { class: "progress-fill", style: `width:${totalPct}%` }))
       ),
       el("div", { class: "module-list" },
-        SNAYPY_MODULES.map((mod, mIdx) => {
-          const prevModDone = mIdx === 0 || SNAYPY_MODULES[mIdx - 1].lessons.some(l => state.completedLessons.includes(l.id));
+        modules.map((mod, mIdx) => {
+          const prevModDone = mIdx === 0 || modules[mIdx - 1].lessons.some(l => state.completedLessons.includes(l.id));
           return el("div", { class: "module-card" + (prevModDone ? "" : " locked") },
             el("div", { class: "module-head" },
               el("div", { class: "module-icon", text: mod.icon }),
@@ -584,7 +681,7 @@
                   onClick: () => {
                     haptic("tap");
                     if (!prevModDone) {
-                      showToast("Спочатку пройди хоча б 1 урок попереднього модуля");
+                      showToast(tr.unlockPrevToast);
                       return;
                     }
                     openLessonTheory(lesson, mod);
@@ -592,7 +689,7 @@
                 },
                   el("div", {},
                     el("div", { style: "font-weight:700;font-size:14px;", text: lesson.title }),
-                    el("div", { class: "small", text: `+${lesson.xp} XP · ${lesson.tasks.length} вправи` })
+                    el("div", { class: "small", text: tr.lessonMeta(lesson.xp, lesson.tasks.length) })
                   ),
                   el("span", { class: "lesson-status", text: isDone ? "✅" : prevModDone ? "▶" : "🔒" })
                 );
@@ -610,13 +707,14 @@
   // =========================
   function openLessonTheory(lesson, mod) {
     setChromeVisible(false);
+    const tr = t();
     const view = el("div", { class: "stack" },
       el("div", { class: "row-between" },
-        el("button", { class: "back-btn", type: "button", onClick: () => renderLearnTab() }, "← До курсу"),
+        el("button", { class: "back-btn", type: "button", onClick: () => renderLearnTab() }, tr.backToCourse),
         el("span", { class: "badge badge-blue", text: mod.title })
       ),
       el("div", { class: "card stack" },
-        el("div", { class: "small", text: "МІКРО-ТЕОРІЯ" }),
+        el("div", { class: "small", text: tr.microTheory }),
         el("h2", { text: lesson.theory.heading }),
         el("p", { class: "muted", text: lesson.theory.text }),
         renderCodeBox(lesson.theory.code),
@@ -634,7 +732,7 @@
           lessonId: lesson.id,
           onExit: () => renderLearnTab()
         })
-      }, "Закріпити на практиці →")
+      }, tr.toPractice)
     );
     mount(view);
   }
@@ -654,9 +752,7 @@
       if (task.type === "choice") {
         lastCorrect = chosenIdx === task.answer;
       } else {
-        const userSeq = placedTokens.join(" ");
-        const rightSeq = task.answerTokens.join(" ");
-        lastCorrect = userSeq === rightSeq;
+        lastCorrect = placedTokens.join(" ") === task.answerTokens.join(" ");
       }
       answered = true;
       state.totalAnswers += 1;
@@ -686,6 +782,7 @@
     }
 
     function finishSession() {
+      const tr = t();
       bumpStreak();
       const firstTime = opts.lessonId && !state.completedLessons.includes(opts.lessonId);
       const earnedXp = opts.lessonId
@@ -694,42 +791,43 @@
 
       if (firstTime) state.completedLessons.push(opts.lessonId);
       state.xp += earnedXp;
-      if (state.hearts === 0) state.hearts = 2; // М'яке відновлення після завершення
+      if (state.hearts === 0) state.hearts = 2;
       saveState();
       haptic("ok");
 
       const wrap = el("div", { class: "stack" },
         el("div", { class: "card card-accent stack", style: "text-align:center;padding:28px 18px;" },
           el("div", { style: "font-size:50px;", text: sessionCorrect === tasks.length ? "🏆" : "✨" }),
-          el("h2", { text: sessionCorrect === tasks.length ? "Ідеально!" : "Чудова робота!" }),
-          el("p", { class: "muted", text: `Правильних відповідей: ${sessionCorrect} з ${tasks.length}` }),
+          el("h2", { text: sessionCorrect === tasks.length ? tr.perfect : tr.greatJob }),
+          el("p", { class: "muted", text: tr.correctSummary(sessionCorrect, tasks.length) }),
           el("div", { class: "row-between", style: "justify-content:center;gap:10px;" },
             el("span", { class: "badge", text: `+${earnedXp} XP` }),
-            el("span", { class: "badge badge-amber", text: `🔥 Стрік: ${state.streak}` })
+            el("span", { class: "badge badge-amber", text: tr.streakLabel(state.streak) })
           ),
-          el("button", { class: "btn btn-primary", type: "button", onClick: () => opts.onExit() }, "Продовжити →")
+          el("button", { class: "btn btn-primary", type: "button", onClick: () => opts.onExit() }, tr.continueBtn)
         )
       );
       mount(wrap);
     }
 
     function draw() {
+      const tr = t();
       const task = tasks[idx];
       const pct = Math.round(((idx + (answered ? 1 : 0)) / tasks.length) * 100);
 
-      const content = el("div", { class: "stack" },
+      const contentNode = el("div", { class: "stack" },
         el("div", { class: "row-between" },
-          el("button", { class: "back-btn", type: "button", onClick: () => opts.onExit() }, "✕ Вийти"),
+          el("button", { class: "back-btn", type: "button", onClick: () => opts.onExit() }, tr.exit),
           el("span", { class: "pill pill-hearts", text: `❤️ ${state.hearts}` })
         ),
         el("div", { class: "progress-track" }, el("div", { class: "progress-fill", style: `width:${pct}%` })),
-        el("div", { class: "small", text: `${opts.title} · Питання ${idx + 1}/${tasks.length}` }),
+        el("div", { class: "small", text: tr.questionOf(opts.title, idx + 1, tasks.length) }),
         el("h2", { text: task.prompt }),
         task.code ? renderCodeBox(task.code) : null
       );
 
       if (task.type === "choice") {
-        content.appendChild(
+        contentNode.appendChild(
           el("div", { class: "option-list" },
             task.options.map((opt, oi) => {
               let cls = "option-btn";
@@ -756,11 +854,10 @@
           )
         );
       } else {
-        // Builder task
-        content.appendChild(
+        contentNode.appendChild(
           el("div", { class: "builder-zone" },
             placedTokens.length === 0
-              ? el("span", { class: "small", text: "Натискай на блоки нижче, щоб зібрати рядок коду..." })
+              ? el("span", { class: "small", text: tr.builderPlaceholder })
               : placedTokens.map((tok, ti) =>
                 el("button", {
                   class: "chip-token placed",
@@ -778,7 +875,7 @@
               )
           )
         );
-        content.appendChild(
+        contentNode.appendChild(
           el("div", { class: "builder-bank" },
             task.tokens.map((tok, ti) =>
               el("button", {
@@ -798,23 +895,23 @@
       }
 
       if (answered) {
-        content.appendChild(
+        contentNode.appendChild(
           el("div", { class: "feedback-box " + (lastCorrect ? "feedback-ok" : "feedback-bad") },
-            el("strong", { text: lastCorrect ? "✅ Правильно!" : "⚠️ Майже! Ось розбір:" }),
+            el("strong", { text: lastCorrect ? tr.correctTitle : tr.wrongTitle }),
             el("span", { text: task.explain })
           )
         );
-        content.appendChild(
-          el("button", { class: "btn btn-primary", type: "button", onClick: () => nextOrFinish() }, idx === tasks.length - 1 ? "Завершити →" : "Наступне питання →")
+        contentNode.appendChild(
+          el("button", { class: "btn btn-primary", type: "button", onClick: () => nextOrFinish() }, idx === tasks.length - 1 ? tr.finish : tr.nextQuestion)
         );
       } else {
         const canCheck = task.type === "choice" ? chosenIdx !== null : placedTokens.length > 0;
-        content.appendChild(
-          el("button", { class: "btn btn-primary", type: "button", disabled: !canCheck, onClick: () => checkCurrent() }, "Перевірити")
+        contentNode.appendChild(
+          el("button", { class: "btn btn-primary", type: "button", disabled: !canCheck, onClick: () => checkCurrent() }, tr.check)
         );
       }
 
-      mount(content);
+      mount(contentNode);
     }
 
     draw();
@@ -826,18 +923,19 @@
   function renderPracticeTab() {
     setChromeVisible(true);
     setActiveNav("practice");
+    const tr = t();
 
     const pool = [];
-    for (const m of SNAYPY_MODULES) {
+    for (const m of content().modules) {
       for (const l of m.lessons) {
-        for (const t of l.tasks) pool.push(t);
+        for (const task of l.tasks) pool.push(task);
       }
     }
 
     const startSprint = () => {
       const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, 5);
       runTaskSession(shuffled, {
-        title: "Швидке закріплення",
+        title: tr.sprintHeader,
         xpReward: 0,
         lessonId: null,
         onExit: () => renderPracticeTab()
@@ -845,20 +943,20 @@
     };
 
     const wrap = el("div", { class: "stack" },
-      el("h2", { text: "Практика й закріплення" }),
-      el("p", { class: "muted", text: "Короткі тренування, щоб вивчене реально залишалося в голові." }),
+      el("h2", { text: tr.practiceTitle }),
+      el("p", { class: "muted", text: tr.practiceSub }),
       el("div", { class: "card card-accent stack" },
         el("div", { style: "font-size:34px;", text: "⚡" }),
-        el("h3", { text: "Спринт на 2 хвилини" }),
-        el("p", { class: "muted", text: "5 випадкових завдань із усіх модулів + пояснення кожної помилки." }),
-        el("button", { class: "btn btn-primary", type: "button", onClick: () => { haptic("tap"); startSprint(); } }, "Запустити спринт")
+        el("h3", { text: tr.sprintTitle }),
+        el("p", { class: "muted", text: tr.sprintDesc }),
+        el("button", { class: "btn btn-primary", type: "button", onClick: () => { haptic("tap"); startSprint(); } }, tr.sprintStart)
       ),
       el("div", { class: "card stack-sm" },
         el("div", { class: "row-between" },
-          el("strong", { text: "❤️ Відновлення життів" }),
+          el("strong", { text: tr.restoreTitle }),
           el("span", { class: "badge badge-amber", text: `${state.hearts} / ${MAX_HEARTS}` })
         ),
-        el("p", { class: "small", text: "Помилки — це нормально. Натисни нижче, щоб відновити запас спроб для тренувань." }),
+        el("p", { class: "small", text: tr.restoreDesc }),
         el("button", {
           class: "btn btn-secondary btn-sm",
           type: "button",
@@ -868,10 +966,10 @@
             saveState();
             updateHeader();
             haptic("ok");
-            showToast("Життя відновлено ❤️");
+            showToast(tr.heartsRestored);
             renderPracticeTab();
           }
-        }, "Відновити до 5")
+        }, tr.restoreBtn)
       )
     );
     mount(wrap);
@@ -883,6 +981,7 @@
   function renderProfileTab() {
     setChromeVisible(true);
     setActiveNav("profile");
+    const tr = t();
     const acc = state.totalAnswers > 0 ? Math.round((state.correctAnswers / state.totalAnswers) * 100) : 0;
 
     const wrap = el("div", { class: "stack" },
@@ -891,63 +990,72 @@
           el("div", { class: "module-icon", text: "🐍" }),
           el("div", {},
             el("h3", { text: getUserName() }),
-            el("div", { class: "small", text: `${state.levelLabel} · Ціль ${state.dailyMinutes} хв/день` })
+            el("div", { class: "small", text: tr.profileGoalMeta(levelLabel(), state.dailyMinutes) })
           )
         ),
         el("span", { class: "badge badge-blue", text: `LVL ${Math.floor(state.xp / 100) + 1}` })
       ),
       el("div", { class: "stat-grid" },
-        el("div", { class: "stat-tile" }, el("div", { class: "small", text: "Всього XP" }), el("div", { class: "stat-val accent", text: String(state.xp) })),
-        el("div", { class: "stat-tile" }, el("div", { class: "small", text: "Стрік днів" }), el("div", { class: "stat-val", style: "color:#fbbf24;", text: `${state.streak} 🔥` })),
-        el("div", { class: "stat-tile" }, el("div", { class: "small", text: "Уроків пройдено" }), el("div", { class: "stat-val", text: String(state.completedLessons.length) })),
-        el("div", { class: "stat-tile" }, el("div", { class: "small", text: "Точність" }), el("div", { class: "stat-val", style: "color:#38bdf8;", text: `${acc}%` }))
+        el("div", { class: "stat-tile" }, el("div", { class: "small", text: tr.statTotalXp }), el("div", { class: "stat-val accent", text: String(state.xp) })),
+        el("div", { class: "stat-tile" }, el("div", { class: "small", text: tr.statStreak }), el("div", { class: "stat-val", style: "color:#fbbf24;", text: `${state.streak} 🔥` })),
+        el("div", { class: "stat-tile" }, el("div", { class: "small", text: tr.statLessons }), el("div", { class: "stat-val", text: String(state.completedLessons.length) })),
+        el("div", { class: "stat-tile" }, el("div", { class: "small", text: tr.statAccuracy }), el("div", { class: "stat-val", style: "color:#38bdf8;", text: `${acc}%` }))
       ),
       el("div", { class: "card stack-sm" },
-        el("h3", { text: "🔒 Захист і налаштування" }),
+        el("h3", { text: tr.settingsTitle }),
         el("div", { class: "setting-row" },
           el("div", {},
-            el("div", { style: "font-weight:700;font-size:14px;", text: "PIN-код при вході" }),
-            el("div", { class: "small", text: "Зберігається лише у вигляді SHA-256 хешу" })
+            el("div", { style: "font-weight:700;font-size:14px;", text: tr.langLabel }),
+            el("div", { class: "small", text: tr.langDesc })
+          ),
+          langSwitcher(renderProfileTab)
+        ),
+        el("div", { class: "setting-row" },
+          el("div", {},
+            el("div", { style: "font-weight:700;font-size:14px;", text: tr.pinLabel }),
+            el("div", { class: "small", text: tr.pinDesc })
           ),
           el("button", {
             class: "switch" + (state.pinEnabled ? " on" : ""),
             type: "button",
-            "aria-label": "Перемкнути PIN-захист",
+            "aria-label": tr.pinLabel,
             onClick: () => {
               if (state.pinEnabled) {
                 state.pinEnabled = false;
                 state.pinHash = null;
                 saveState();
-                showToast("PIN-захист вимкнено");
+                showToast(tr.pinOff);
                 renderProfileTab();
               } else {
-                openPinModal("set", "Захист доступу до твого прогресу", () => renderProfileTab());
+                openPinModal("set", tr.pinSetSub, () => renderProfileTab());
               }
             }
           })
         ),
         el("div", { class: "setting-row" },
           el("div", {},
-            el("div", { style: "font-weight:700;font-size:14px;", text: "Пройти опитування заново" }),
-            el("div", { class: "small", text: "Змінити рівень або щоденну ціль" })
+            el("div", { style: "font-weight:700;font-size:14px;", text: tr.retakeLabel }),
+            el("div", { class: "small", text: tr.retakeDesc })
           ),
-          el("button", { class: "btn btn-secondary btn-sm", type: "button", onClick: () => startSurvey() }, "Оновити")
+          el("button", { class: "btn btn-secondary btn-sm", type: "button", onClick: () => startSurvey() }, tr.retakeBtn)
         ),
         el("div", { class: "setting-row" },
           el("div", {},
-            el("div", { style: "font-weight:700;font-size:14px;", text: "Скинути прогрес" }),
-            el("div", { class: "small", text: "Видалити всі бали та уроки" })
+            el("div", { style: "font-weight:700;font-size:14px;", text: tr.resetLabel }),
+            el("div", { class: "small", text: tr.resetDesc })
           ),
           el("button", {
             class: "btn btn-danger btn-sm",
             type: "button",
             onClick: () => {
+              const keepLang = state.lang;
               state = defaultState();
+              state.lang = keepLang;
               saveState();
-              showToast("Прогрес скинуто");
+              showToast(tr.resetDone);
               renderWelcome();
             }
-          }, "Скинути")
+          }, tr.resetBtn)
         )
       )
     );
@@ -968,13 +1076,14 @@
 
   // Старт додатку
   function boot() {
+    applyStaticChromeLang();
     if (state.onboarded) renderLearnTab();
     else renderWelcome();
   }
 
   if (state.pinEnabled && state.pinHash) {
     renderWelcome();
-    openPinModal("unlock", "Введи PIN для доступу до SnayPy", boot);
+    openPinModal("unlock", t().pinUnlockSub, boot);
   } else {
     boot();
   }
