@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self';" />
+  <title>SnayPy — Вчи Python легко</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header id="top-bar" class="top-bar hidden">
+      <div class="brand-mini">
+        <span class="logo-dot" aria-hidden="true"></span>
+        <span class="brand-name">Snay<span class="accent">Py</span></span>
+      </div>
+      <div class="stats-pills">
+        <div class="pill pill-streak" title="Серія днів">
+          <span class="pill-icon">🔥</span>
+          <span id="stat-streak">0</span>
+        </div>
+        <div class="pill pill-xp" title="Досвід">
+          <span class="pill-icon">⚡</span>
+          <span id="stat-xp">0</span>
+        </div>
+        <div class="pill pill-hearts" title="Життя">
+          <span class="pill-icon">❤️</span>
+          <span id="stat-hearts">5</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content Viewport -->
+    <main id="screen-root" class="screen-root"></main>
+
+    <!-- Bottom Navigation -->
+    <nav id="bottom-nav" class="bottom-nav hidden" aria-label="Навігація">
+      <button class="nav-btn active" data-tab="learn" type="button">
+        <span class="nav-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        </span>
+        <span class="nav-label">Курс</span>
+      </button>
+      <button class="nav-btn" data-tab="practice" type="button">
+        <span class="nav-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        </span>
+        <span class="nav-label">Практика</span>
+      </button>
+      <button class="nav-btn" data-tab="profile" type="button">
+        <span class="nav-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        </span>
+        <span class="nav-label">Профіль</span>
+      </button>
+    </nav>
+
+    <!-- PIN Lock Overlay -->
+    <div id="pin-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Вхід за PIN-кодом">
+      <div class="pin-card">
+        <div class="pin-shield" aria-hidden="true">🔒</div>
+        <h2 id="pin-title">Введи PIN-код</h2>
+        <p id="pin-subtitle" class="muted">Захист твого прогресу SnayPy</p>
+        <div id="pin-dots" class="pin-dots">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <p id="pin-error" class="pin-error"></p>
+        <div class="pin-pad" id="pin-pad">
+          <button type="button" data-digit="1">1</button>
+          <button type="button" data-digit="2">2</button>
+          <button type="button" data-digit="3">3</button>
+          <button type="button" data-digit="4">4</button>
+          <button type="button" data-digit="5">5</button>
+          <button type="button" data-digit="6">6</button>
+          <button type="button" data-digit="7">7</button>
+          <button type="button" data-digit="8">8</button>
+          <button type="button" data-digit="9">9</button>
+          <button type="button" data-action="cancel" class="pin-action">✕</button>
+          <button type="button" data-digit="0">0</button>
+          <button type="button" data-action="back" class="pin-action">⌫</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="data.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
